@@ -1,0 +1,60 @@
+name: Build Android APK
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Force a valid Dart/Flutter package name instead of deriving it
+      # from the GitHub repository or checkout directory name.
+      - name: Generate Android platform
+        run: |
+          flutter create --project-name majed_quran --platforms=android .
+          rm -rf test
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text(encoding='utf-8')
+          permission = '<uses-permission android:name="android.permission.INTERNET"/>'
+          if permission not in s:
+              marker = '<manifest'
+              start = s.find(marker)
+              end = s.find('>', start)
+              if start < 0 or end < 0:
+                  raise SystemExit('Could not locate manifest root element')
+              s = s[:end + 1] + '\\n    ' + permission + s[end + 1:]
+          p.write_text(s, encoding='utf-8')
+          PY
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-pub
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: majed-quran-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
